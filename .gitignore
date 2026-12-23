@@ -1,0 +1,36 @@
+# Signing keys & credentials — NEVER commit!
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+signing.properties
+keystore.properties
+google-services.json
+service-account*.json
+.env
+.env.*
+
+# Build outputs
+*.apk
+*.aab
+*.apks
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/captures/
+build/
+dist/
+
+# Node & CLI caches
+node_modules/
+.bubblewrap/
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~

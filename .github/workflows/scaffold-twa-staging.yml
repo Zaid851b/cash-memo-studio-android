@@ -1,0 +1,86 @@
+name: Scaffold Staging TWA (No Signing)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout android repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install pinned Bubblewrap CLI 1.28.1
+        run: npm install -g @bubblewrap/cli@1.28.1
+
+      - name: Validate config & generate Android project via Bubblewrap
+        run: |
+          bubblewrap --version
+          rm -rf android
+          mkdir -p android
+          cp config/twa-manifest.staging.json android/twa-manifest.json
+          # Non-signing scaffolding only (no keystore generated, no APK built)
+          bubblewrap update --skipVersionUpgrade --manifest=android/twa-manifest.json --directory=android
+          # Verify no keystore was created
+          if find android -maxdepth 3 \( -name "*.jks" -o -name "*.keystore" \) | grep -q .; then
+            echo "::error::Unexpected keystore file found!"
+            exit 1
+          fi
+
+      - name: Non-signing configuration & SDK checks
+        run: |
+          echo "=== Gradle & SDK Versions ==="
+          grep -E "compileSdk|targetSdk|minSdk|applicationId|versionCode|versionName|androidbrowserhelper" android/app/build.gradle
+          grep "distributionUrl" android/gradle/wrapper/gradle-wrapper.properties
+          grep "com.android.tools.build:gradle" android/build.gradle
+          echo "=== AndroidManifest.xml ==="
+          cat android/app/src/main/AndroidManifest.xml
+          echo "=== Permissions Check ==="
+          grep -n "uses-permission" android/app/src/main/AndroidManifest.xml || echo "(no extra permissions)"
+          echo "=== Assert Approved Staging Config ==="
+          grep -q 'applicationId: '\''io.github.zaid851b.cashmemostudio.staging'\''' android/app/build.gradle
+          grep -q 'compileSdkVersion 36' android/app/build.gradle
+          grep -q 'targetSdkVersion 36' android/app/build.gradle
+          grep -q 'minSdkVersion 24' android/app/build.gradle
+          echo "OK: All staging SDK and package checks passed."
+
+      - name: Check Gradle & JDK syntax (no signing / no APK)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --version
+
+      - name: Upload generated scaffolding artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cash-memo-studio-staging-twa-scaffold
+          path: |
+            android/
+            !android/.gradle/
+          retention-days: 14
+
+      - name: Commit generated android/ scaffolding
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: generate staging TWA Android scaffolding via Bubblewrap 1.28.1"
+            git push origin HEAD:main
+          fi
