@@ -133,19 +133,35 @@ jobs:
 
           echo "=== 3. Package ID, Version & SDK Check (aapt2) ==="
           BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
-          echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|uses-permission:)" || true
+          echo "$BADGING" | grep -E "^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|uses-sdk|application-label:|uses-permission:)" || true
 
           ACTUAL_PKG="$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
           ACTUAL_VC="$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
           ACTUAL_VN="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
-          ACTUAL_MIN="$(echo "$BADGING" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n 1)"
+          ACTUAL_MIN="$(echo "$BADGING" | sed -n "s/^minSdkVersion:'\([^']*\)'.*/\1/p; s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n 1)"
+          if [ -z "$ACTUAL_MIN" ]; then
+            MIN_HEX="$("$BT_DIR/aapt2" dump xmltree "$OUT_APK" --file AndroidManifest.xml | sed -n 's/.*android:minSdkVersion([^)]*)=0x\([0-9a-fA-F]*\).*/0x\1/p' | head -n 1)"
+            if [ -z "$MIN_HEX" ]; then
+              ACTUAL_MIN="$("$BT_DIR/aapt2" dump xmltree "$OUT_APK" --file AndroidManifest.xml | sed -n 's/.*android:minSdkVersion([^)]*)=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+            else
+              ACTUAL_MIN="$(printf '%d' "$MIN_HEX")"
+            fi
+          fi
           ACTUAL_TARGET="$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -n 1)"
 
-          test "$ACTUAL_PKG" = "$EXPECTED_PACKAGE_ID"
-          test "$ACTUAL_VC" = "$EXPECTED_VERSION_CODE"
-          test "$ACTUAL_VN" = "$EXPECTED_VERSION_NAME"
-          test "$ACTUAL_MIN" = "$EXPECTED_MIN_SDK"
-          test "$ACTUAL_TARGET" = "$EXPECTED_TARGET_SDK"
+          echo "Parsed: pkg=$ACTUAL_PKG versionCode=$ACTUAL_VC versionName=$ACTUAL_VN minSdk=$ACTUAL_MIN targetSdk=$ACTUAL_TARGET"
+          for pair in \
+            "packageId:$ACTUAL_PKG:$EXPECTED_PACKAGE_ID" \
+            "versionCode:$ACTUAL_VC:$EXPECTED_VERSION_CODE" \
+            "versionName:$ACTUAL_VN:$EXPECTED_VERSION_NAME" \
+            "minSdk:$ACTUAL_MIN:$EXPECTED_MIN_SDK" \
+            "targetSdk:$ACTUAL_TARGET:$EXPECTED_TARGET_SDK"; do
+            label="${pair%%:*}"; rest="${pair#*:}"; actual="${rest%%:*}"; expected="${rest#*:}"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::$label mismatch: expected '$expected', got '$actual'"
+              exit 1
+            fi
+          done
           echo "OK: Package ID, versionCode, versionName, minSdk & targetSdk all verified"
 
           echo "=== 4. File Size & APK SHA-256 Checksum ==="
