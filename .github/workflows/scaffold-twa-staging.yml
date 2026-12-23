@@ -27,15 +27,11 @@ jobs:
       - name: Install pinned Bubblewrap CLI 1.28.1
         run: npm install -g @bubblewrap/cli@1.28.1
 
-      - name: Pre-configure Bubblewrap with runner JDK 17 & Android SDK (non-interactive)
+      - name: Pre-configure Bubblewrap with runner JDK 17 & Android SDK
         run: |
+          SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$HOME/.bubblewrap"
-          cat > "$HOME/.bubblewrap/config.json" <<JSON
-{
-  "jdkPath": "${JAVA_HOME}",
-  "androidSdkPath": "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-}
-          JSON
+          python3 -c "import json,os; json.dump({'jdkPath': os.environ['JAVA_HOME'], 'androidSdkPath': '$SDK_PATH'}, open(os.path.expanduser('~/.bubblewrap/config.json'), 'w'), indent=2)"
           cat "$HOME/.bubblewrap/config.json"
 
       - name: Validate config & generate Android project via Bubblewrap
@@ -44,9 +40,7 @@ jobs:
           rm -rf android
           mkdir -p android
           cp config/twa-manifest.staging.json android/twa-manifest.json
-          # Non-signing scaffolding only (no keystore generated, no APK built)
-          yes | bubblewrap update --skipVersionUpgrade --manifest=android/twa-manifest.json --directory=android || bubblewrap update --skipVersionUpgrade --manifest=android/twa-manifest.json --directory=android
-          # Verify no keystore was created
+          bubblewrap update --skipVersionUpgrade --manifest=android/twa-manifest.json --directory=android
           if find android -maxdepth 3 \( -name "*.jks" -o -name "*.keystore" \) | grep -q .; then
             echo "::error::Unexpected keystore file found!"
             exit 1
@@ -62,7 +56,6 @@ jobs:
           cat android/app/src/main/AndroidManifest.xml
           echo "=== Permissions Check ==="
           grep -n "uses-permission" android/app/src/main/AndroidManifest.xml || echo "(no extra permissions)"
-          echo "=== Assert Approved Staging Config ==="
           grep -q 'applicationId: '\''io.github.zaid851b.cashmemostudio.staging'\''' android/app/build.gradle
           grep -q 'compileSdkVersion 36' android/app/build.gradle
           grep -q 'targetSdkVersion 36' android/app/build.gradle
