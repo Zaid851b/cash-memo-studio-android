@@ -1,0 +1,75 @@
+{
+  "packageId": "io.github.zaid851b.cashmemostudio",
+  "host": "zaid851b.github.io",
+  "name": "Cash Memo Studio",
+  "launcherName": "Cash Memo Studio",
+  "display": "standalone",
+  "displayOverride": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "themeColor": "#0f172a",
+  "themeColorDark": "#0f172a",
+  "navigationColor": "#0f172a",
+  "navigationColorDark": "#0b1120",
+  "navigationDividerColor": "#e2e8f0",
+  "navigationDividerColorDark": "#1f2937",
+  "backgroundColor": "#f8fafc",
+  "enableNotifications": false,
+  "startUrl": "/cash-memo-studio/index.html",
+  "iconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-512.png",
+  "maskableIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "/tmp/runner-production.jks",
+    "alias": "production"
+  },
+  "appVersionName": "38.2.17",
+  "appVersionCode": 380217,
+  "shortcuts": [
+    {
+      "name": "New Cash Memo",
+      "shortName": "Cash Memo",
+      "url": "https://zaid851b.github.io/cash-memo-studio/index.html#cash-memo",
+      "chosenIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-192.png"
+    },
+    {
+      "name": "New GST Invoice",
+      "shortName": "GST Invoice",
+      "url": "https://zaid851b.github.io/cash-memo-studio/index.html#gst-invoice",
+      "chosenIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-192.png"
+    },
+    {
+      "name": "Khata Ledger",
+      "shortName": "Khata",
+      "url": "https://zaid851b.github.io/cash-memo-studio/index.html#khata",
+      "chosenIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-192.png"
+    },
+    {
+      "name": "Catalog & Rate Book",
+      "shortName": "Catalog",
+      "url": "https://zaid851b.github.io/cash-memo-studio/index.html#catalog",
+      "chosenIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://zaid851b.github.io/cash-memo-studio/manifest.json",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://zaid851b.github.io/cash-memo-studio/",
+  "minSdkVersion": 24,
+  "orientation": "portrait-primary",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "focus-existing",
+  "appVersion": "38.2.17"
+}
