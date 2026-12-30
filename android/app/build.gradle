@@ -57,8 +57,8 @@ android {
         applicationId "io.github.zaid851b.cashmemostudio.staging"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 380207
-        versionName "38.2.7-staging"
+        versionCode 380208
+        versionName "38.2.8-staging"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name
@@ -211,5 +211,6 @@ dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     
         implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+        implementation 'com.google.androidbrowserhelper:billing:1.2.0'
     
 }

@@ -18,11 +18,11 @@ jobs:
     env:
       EXPECTED_PACKAGE_ID: io.github.zaid851b.cashmemostudio.staging
       EXPECTED_CERT_SHA256: AE:B4:E0:5E:A4:30:F0:FC:C1:89:8A:57:B1:F2:4B:4C:AD:58:17:88:D5:CA:86:5D:4B:F0:0F:58:C0:67:D6:6F
-      EXPECTED_VERSION_CODE: '380207'
-      EXPECTED_VERSION_NAME: '38.2.7-staging'
+      EXPECTED_VERSION_CODE: '380208'
+      EXPECTED_VERSION_NAME: '38.2.8-staging'
       EXPECTED_MIN_SDK: '24'
       EXPECTED_TARGET_SDK: '36'
-      OUTPUT_APK_NAME: cash-memo-studio-staging-38.2.7-staging.apk
+      OUTPUT_APK_NAME: cash-memo-studio-staging-38.2.8-staging.apk
     steps:
       - name: Checkout android repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -134,6 +134,10 @@ jobs:
           echo "=== 3. Package ID, Version & SDK Check (aapt2) ==="
           BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
           echo "$BADGING" | grep -E "^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|uses-sdk|application-label:|uses-permission:)" || true
+          if ! echo "$BADGING" | grep -q "com.android.vending.BILLING"; then
+            echo "::error::Missing com.android.vending.BILLING permission in staging APK!"
+            exit 1
+          fi
 
           ACTUAL_PKG="$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
           ACTUAL_VC="$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"

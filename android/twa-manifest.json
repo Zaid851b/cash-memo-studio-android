@@ -24,8 +24,8 @@
     "path": "./android.keystore",
     "alias": "staging"
   },
-  "appVersionName": "38.2.7-staging",
-  "appVersionCode": 380207,
+  "appVersionName": "38.2.8-staging",
+  "appVersionCode": 380208,
   "shortcuts": [
     {
       "name": "New Cash Memo",
@@ -55,7 +55,11 @@
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://zaid851b.github.io/cash-memo-studio-staging/manifest.json",
   "fallbackType": "customtabs",
-  "features": {},
+  "features": {
+    "playBilling": {
+      "enabled": true
+    }
+  },
   "alphaDependencies": {
     "enabled": false
   },
@@ -71,5 +75,5 @@
   "protocolHandlers": [],
   "fileHandlers": [],
   "launchHandlerClientMode": "focus-existing",
-  "appVersion": "38.2.7-staging"
+  "appVersion": "38.2.8-staging"
 }
