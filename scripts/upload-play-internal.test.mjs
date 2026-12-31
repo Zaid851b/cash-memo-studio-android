@@ -8,7 +8,9 @@ import {
   ALLOWED_PACKAGE_NAME,
   ALLOWED_TRACK,
   ALLOWED_RELEASE_STATUS,
+  ALLOWED_RELEASE_STATUSES,
   ALLOWED_SERVICE_ACCOUNT,
+  validateTrackAndStatus,
   buildWifAudience,
   buildStsAudience,
   exchangeOidcForPlayToken,
@@ -189,6 +191,101 @@ test('4. uploadToInternalDraft cleans up uncommitted edit if bundle upload fails
       fetchImpl: mockFetch
     }), /bundles\.upload failed/);
     assert.equal(deletedEdit, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('5. uploadToInternalDraft supports internal-staging AAB & completed status while rejecting other tracks/statuses', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cms-aab-staging-test-'));
+  const file = path.join(dir, 'cash-memo-studio-38.2.63-internal-staging.aab');
+  const content = Buffer.from('PK\x03\x04FAKE_STAGING_AAB_380263');
+  fs.writeFileSync(file, content);
+  const sha256 = crypto.createHash('sha256').update(content).digest('hex');
+
+  let calledOnRejected = false;
+  const rejectMockFetch = async () => { calledOnRejected = true; throw new Error('Should not be called'); };
+
+  try {
+    await assert.rejects(() => uploadToInternalDraft({
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
+      aabPath: file,
+      expectedSha256: sha256,
+      actualPackage: ALLOWED_PACKAGE_NAME,
+      actualVersionCode: '380263',
+      actualVersionName: '38.2.63',
+      expectedVersionCode: '380263',
+      expectedVersionName: '38.2.63',
+      track: 'production',
+      releaseStatus: 'completed',
+      fetchImpl: rejectMockFetch
+    }), /Unauthorized track/);
+
+    await assert.rejects(() => uploadToInternalDraft({
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
+      aabPath: file,
+      expectedSha256: sha256,
+      actualPackage: ALLOWED_PACKAGE_NAME,
+      actualVersionCode: '380263',
+      actualVersionName: '38.2.63',
+      expectedVersionCode: '380263',
+      expectedVersionName: '38.2.63',
+      track: 'internal',
+      releaseStatus: 'inProgress',
+      fetchImpl: rejectMockFetch
+    }), /Invalid releaseStatus/);
+
+    assert.equal(calledOnRejected, false);
+    assert.deepEqual(ALLOWED_RELEASE_STATUSES, ['draft', 'completed']);
+    assert.deepEqual(validateTrackAndStatus('internal', 'draft'), { track: 'internal', releaseStatus: 'draft' });
+    assert.deepEqual(validateTrackAndStatus('internal', 'completed'), { track: 'internal', releaseStatus: 'completed' });
+
+    const completedFetch = async (url, opts = {}) => {
+      if (url === 'https://sts.googleapis.com/v1/token') {
+        return new Response(JSON.stringify({ access_token: 'sts-tok-2' }), { status: 200 });
+      }
+      if (url.includes(':generateAccessToken')) {
+        return new Response(JSON.stringify({ accessToken: 'play-tok-2' }), { status: 200 });
+      }
+      if (url.endsWith('/edits') && opts.method === 'POST') {
+        return new Response(JSON.stringify({ id: 'edit-completed-1' }), { status: 200 });
+      }
+      if (url.includes('/bundles?uploadType=media')) {
+        return new Response(JSON.stringify({ versionCode: 380263 }), { status: 200 });
+      }
+      if (url.endsWith('/tracks/internal')) {
+        const parsed = JSON.parse(opts.body);
+        assert.equal(parsed.track, 'internal');
+        assert.equal(parsed.releases[0].status, 'completed');
+        assert.deepEqual(parsed.releases[0].versionCodes, ['380263']);
+        return new Response(JSON.stringify({ track: 'internal' }), { status: 200 });
+      }
+      if (url.endsWith('/edits/edit-completed-1:commit')) {
+        return new Response(JSON.stringify({ id: 'edit-completed-1' }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const res = await uploadToInternalDraft({
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
+      aabPath: file,
+      expectedSha256: sha256,
+      actualPackage: ALLOWED_PACKAGE_NAME,
+      actualVersionCode: '380263',
+      actualVersionName: '38.2.63',
+      expectedVersionCode: '380263',
+      expectedVersionName: '38.2.63',
+      track: 'internal',
+      releaseStatus: 'completed',
+      fetchImpl: completedFetch
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.track, 'internal');
+    assert.equal(res.releaseStatus, 'completed');
+    assert.equal(res.versionCode, '380263');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
