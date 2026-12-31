@@ -23,6 +23,22 @@ on:
         required: true
         default: '4a82044869ac058151f125e4a52ce8d177e9abe795ec2edfeef312283a29d668'
         type: string
+      artifact_name:
+        description: 'Allowlisted signed AAB artifact name'
+        required: true
+        default: 'cash-memo-studio-production-signed-aab'
+        type: choice
+        options:
+          - cash-memo-studio-production-signed-aab
+          - cash-memo-studio-internal-staging-signed-aab
+      release_status:
+        description: 'Internal track release status (draft or completed)'
+        required: true
+        default: 'draft'
+        type: choice
+        options:
+          - draft
+          - completed
 
 permissions:
   contents: read
@@ -42,6 +58,7 @@ jobs:
     timeout-minutes: 15
     env:
       EXPECTED_PACKAGE_ID: io.github.zaid851b.cashmemostudio
+      EXPECTED_CERT_SHA256: 84:EF:9F:88:CD:29:AE:56:6B:53:86:2C:DA:CA:BC:F7:E6:94:F5:61:2A:70:A9:69:BA:8B:D1:51:AC:A8:B9:6F
       BUNDLETOOL_VERSION: '1.17.2'
     steps:
       - name: Enforce repository and main branch guard
@@ -72,6 +89,8 @@ jobs:
           IN_VN: ${{ inputs.expected_version_name }}
           IN_VC: ${{ inputs.expected_version_code }}
           IN_SHA: ${{ inputs.expected_aab_sha256 }}
+          IN_ARTIFACT: ${{ inputs.artifact_name }}
+          IN_RELEASE_STATUS: ${{ inputs.release_status }}
           GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER || secrets.GCP_PROJECT_NUMBER }}
         run: |
           set +x
@@ -80,6 +99,14 @@ jobs:
           [[ "$IN_VC" =~ ^[0-9]+$ ]] || { echo "::error::Invalid expected_version_code"; exit 1; }
           [[ "$IN_VN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9._-]+)?$ ]] || { echo "::error::Invalid expected_version_name"; exit 1; }
           [[ "$IN_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected_aab_sha256"; exit 1; }
+          case "$IN_ARTIFACT" in
+            cash-memo-studio-production-signed-aab|cash-memo-studio-internal-staging-signed-aab) ;;
+            *) echo "::error::Unauthorized artifact_name: $IN_ARTIFACT"; exit 1 ;;
+          esac
+          case "$IN_RELEASE_STATUS" in
+            draft|completed) ;;
+            *) echo "::error::Unauthorized release_status: $IN_RELEASE_STATUS"; exit 1 ;;
+          esac
           [[ "$GCP_PROJECT_NUMBER" =~ ^[0-9]{6,20}$ ]] || { echo "::error::Missing or invalid GCP_PROJECT_NUMBER in play-internal-upload environment."; exit 1; }
           echo "Inputs and WIF project configuration validated (pool=cash-memo-github, provider=github-actions)."
 
@@ -89,21 +116,39 @@ jobs:
       - name: Download verified signed AAB artifact from run
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: cash-memo-studio-production-signed-aab
+          name: ${{ inputs.artifact_name }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/play-aab-in
 
-      - name: Verify AAB SHA-256, package ID, version & Play Billing manifest
+      - name: Verify AAB SHA-256, signing certificate, package ID, version & Play Billing manifest
         id: verify
         run: |
           set -euo pipefail
-          AAB_FILE="$RUNNER_TEMP/play-aab-in/cash-memo-studio-${{ inputs.expected_version_name }}.aab"
+          case "${{ inputs.artifact_name }}" in
+            cash-memo-studio-production-signed-aab)
+              AAB_FILE="$RUNNER_TEMP/play-aab-in/cash-memo-studio-${{ inputs.expected_version_name }}.aab"
+              ;;
+            cash-memo-studio-internal-staging-signed-aab)
+              AAB_FILE="$RUNNER_TEMP/play-aab-in/cash-memo-studio-${{ inputs.expected_version_name }}-internal-staging.aab"
+              ;;
+            *)
+              echo "::error::Unsupported artifact_name: ${{ inputs.artifact_name }}"
+              exit 1
+              ;;
+          esac
           test -f "$AAB_FILE"
 
           ACTUAL_SHA256="$(sha256sum "$AAB_FILE" | awk '{print $1}')"
           if [ "$ACTUAL_SHA256" != "${{ inputs.expected_aab_sha256 }}" ]; then
             echo "::error::AAB SHA-256 mismatch: expected ${{ inputs.expected_aab_sha256 }}, got $ACTUAL_SHA256"
+            exit 1
+          fi
+
+          jarsigner -verify "$AAB_FILE" | grep -q "jar verified."
+          ACTUAL_FP="$(keytool -printcert -jarfile "$AAB_FILE" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*\([0-9a-fA-F:]*\).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          if [ "$ACTUAL_FP" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Signing certificate SHA-256 mismatch: expected $EXPECTED_CERT_SHA256, got $ACTUAL_FP"
             exit 1
           fi
 
@@ -135,7 +180,7 @@ jobs:
           echo "actual_vc=$ACTUAL_VC" >> "$GITHUB_OUTPUT"
           echo "actual_vn=$ACTUAL_VN" >> "$GITHUB_OUTPUT"
 
-      - name: Mint GitHub OIDC token & upload AAB as Draft to Play Internal Testing
+      - name: Mint GitHub OIDC token & upload AAB to Play Internal Testing
         env:
           GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER || secrets.GCP_PROJECT_NUMBER }}
         run: |
@@ -153,7 +198,9 @@ jobs:
             --actual-version-code "${{ steps.verify.outputs.actual_vc }}" \
             --actual-version-name "${{ steps.verify.outputs.actual_vn }}" \
             --expected-version-code "${{ inputs.expected_version_code }}" \
-            --expected-version-name "${{ inputs.expected_version_name }}"
+            --expected-version-name "${{ inputs.expected_version_name }}" \
+            --track internal \
+            --release-status "${{ inputs.release_status }}"
 
       - name: Cleanup temporary files
         if: always()

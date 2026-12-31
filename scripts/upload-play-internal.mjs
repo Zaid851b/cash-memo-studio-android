@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 export const ALLOWED_PACKAGE_NAME = 'io.github.zaid851b.cashmemostudio';
 export const ALLOWED_TRACK = 'internal';
 export const ALLOWED_RELEASE_STATUS = 'draft';
+export const ALLOWED_RELEASE_STATUSES = ['draft', 'completed'];
 export const ALLOWED_SERVICE_ACCOUNT = 'cash-memo-play-uploader@cashmemostudio.iam.gserviceaccount.com';
 export const WIF_POOL_ID = 'cash-memo-github';
 export const WIF_PROVIDER_ID = 'github-actions';
@@ -125,6 +126,16 @@ export async function exchangeOidcForPlayToken({
   return iamData.accessToken;
 }
 
+export function validateTrackAndStatus(track = ALLOWED_TRACK, releaseStatus = ALLOWED_RELEASE_STATUS) {
+  if (track !== ALLOWED_TRACK) {
+    throw new Error(`Unauthorized track: '${track}'. Only '${ALLOWED_TRACK}' is permitted.`);
+  }
+  if (!ALLOWED_RELEASE_STATUSES.includes(releaseStatus)) {
+    throw new Error(`Invalid releaseStatus: '${releaseStatus}'. Permitted values are 'draft' or 'completed'.`);
+  }
+  return { track, releaseStatus };
+}
+
 export async function uploadToInternalDraft({
   oidcToken,
   projectNumber,
@@ -135,8 +146,11 @@ export async function uploadToInternalDraft({
   actualVersionName,
   expectedVersionCode,
   expectedVersionName,
+  track = ALLOWED_TRACK,
+  releaseStatus = ALLOWED_RELEASE_STATUS,
   fetchImpl = fetch
 }) {
+  validateTrackAndStatus(track, releaseStatus);
   const { sha256, bytes, data } = verifyAabMetadata({
     aabPath,
     expectedSha256,
@@ -188,13 +202,13 @@ export async function uploadToInternalDraft({
       throw new Error(`Uploaded bundle versionCode mismatch: expected ${expectedVersionCode}, got ${uploadData.versionCode}`);
     }
 
-    // 3. Assign exclusively to internal track with draft status
+    // 3. Assign exclusively to internal track with permitted status ('draft' or 'completed')
     const trackBody = {
       track: ALLOWED_TRACK,
       releases: [
         {
           versionCodes: [String(uploadData.versionCode)],
-          status: ALLOWED_RELEASE_STATUS
+          status: releaseStatus
         }
       ]
     };
@@ -224,7 +238,7 @@ export async function uploadToInternalDraft({
       serviceAccount: ALLOWED_SERVICE_ACCOUNT,
       packageName: ALLOWED_PACKAGE_NAME,
       track: ALLOWED_TRACK,
-      releaseStatus: ALLOWED_RELEASE_STATUS,
+      releaseStatus,
       versionCode: String(uploadData.versionCode),
       versionName: String(expectedVersionName),
       aabSha256: sha256,
@@ -267,7 +281,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     actualVersionCode: args['actual-version-code'],
     actualVersionName: args['actual-version-name'],
     expectedVersionCode: args['expected-version-code'],
-    expectedVersionName: args['expected-version-name']
+    expectedVersionName: args['expected-version-name'],
+    track: args['track'] || ALLOWED_TRACK,
+    releaseStatus: args['release-status'] || ALLOWED_RELEASE_STATUS
   }).then((res) => {
     console.log(JSON.stringify(res, null, 2));
   }).catch((err) => {
