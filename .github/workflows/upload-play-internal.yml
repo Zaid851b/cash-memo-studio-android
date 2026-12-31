@@ -1,0 +1,149 @@
+name: Upload Signed Production AAB to Play Internal Testing (Draft)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'GitHub Actions run ID of Build Signed Production AAB'
+        required: true
+        default: '52944451344'
+        type: string
+      expected_version_name:
+        description: 'Expected AAB versionName'
+        required: true
+        default: '38.2.62'
+        type: string
+      expected_version_code:
+        description: 'Expected AAB versionCode'
+        required: true
+        default: '380262'
+        type: string
+      expected_aab_sha256:
+        description: 'Expected AAB SHA-256 checksum'
+        required: true
+        default: '4a82044869ac058151f125e4a52ce8d177e9abe795ec2edfeef312283a29d668'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: upload-play-internal
+  cancel-in-progress: false
+
+jobs:
+  upload-internal-draft:
+    name: upload-internal-draft
+    runs-on: ubuntu-latest
+    environment: play-internal-upload
+    timeout-minutes: 15
+    env:
+      EXPECTED_PACKAGE_ID: io.github.zaid851b.cashmemostudio
+      BUNDLETOOL_VERSION: '1.17.2'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 20 & Temurin JDK 17
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+
+      - name: Set up Temurin JDK 17 (for bundletool)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Validate workflow inputs & play-internal-upload secret (fail-closed, never printed)
+        shell: bash
+        env:
+          HAS_PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          IN_RUN_ID: ${{ inputs.run_id }}
+          IN_VN: ${{ inputs.expected_version_name }}
+          IN_VC: ${{ inputs.expected_version_code }}
+          IN_SHA: ${{ inputs.expected_aab_sha256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          [[ "$IN_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Invalid run_id"; exit 1; }
+          [[ "$IN_VC" =~ ^[0-9]+$ ]] || { echo "::error::Invalid expected_version_code"; exit 1; }
+          [[ "$IN_VN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9._-]+)?$ ]] || { echo "::error::Invalid expected_version_name"; exit 1; }
+          [[ "$IN_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected_aab_sha256"; exit 1; }
+          if [ "$HAS_PLAY_SA" != "true" ]; then
+            echo "::error::Missing required secret PLAY_SERVICE_ACCOUNT_JSON in environment play-internal-upload."
+            exit 1
+          fi
+          echo "Inputs and PLAY_SERVICE_ACCOUNT_JSON secret validated."
+
+      - name: Run uploader unit tests
+        run: node --test scripts/upload-play-internal.test.mjs
+
+      - name: Download verified signed AAB artifact from run
+        uses: actions/download-artifact@fa0a91b85d4f404e445e000f859c44db411f4f7d # v4
+        with:
+          name: cash-memo-studio-production-signed-aab
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/play-aab-in
+
+      - name: Verify AAB SHA-256, package ID, version & Play Billing manifest
+        id: verify
+        run: |
+          set -euo pipefail
+          AAB_FILE="$RUNNER_TEMP/play-aab-in/cash-memo-studio-${{ inputs.expected_version_name }}.aab"
+          test -f "$AAB_FILE"
+
+          ACTUAL_SHA256="$(sha256sum "$AAB_FILE" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "${{ inputs.expected_aab_sha256 }}" ]; then
+            echo "::error::AAB SHA-256 mismatch: expected ${{ inputs.expected_aab_sha256 }}, got $ACTUAL_SHA256"
+            exit 1
+          fi
+
+          BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
+          curl -fsSL -o "$BUNDLETOOL_JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          MANIFEST_XML="$(java -jar "$BUNDLETOOL_JAR" dump manifest --bundle="$AAB_FILE")"
+
+          ACTUAL_PKG="$(echo "$MANIFEST_XML" | sed -n 's/.*package="\([^"]*\)".*/\1/p' | head -n 1)"
+          ACTUAL_VC="$(echo "$MANIFEST_XML" | sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' | head -n 1)"
+          ACTUAL_VN="$(echo "$MANIFEST_XML" | sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' | head -n 1)"
+
+          if [ "$ACTUAL_PKG" != "$EXPECTED_PACKAGE_ID" ]; then
+            echo "::error::Package ID mismatch: expected $EXPECTED_PACKAGE_ID, got $ACTUAL_PKG"
+            exit 1
+          fi
+          if [ "$ACTUAL_VC" != "${{ inputs.expected_version_code }}" ]; then
+            echo "::error::versionCode mismatch: expected ${{ inputs.expected_version_code }}, got $ACTUAL_VC"
+            exit 1
+          fi
+          if [ "$ACTUAL_VN" != "${{ inputs.expected_version_name }}" ]; then
+            echo "::error::versionName mismatch: expected ${{ inputs.expected_version_name }}, got $ACTUAL_VN"
+            exit 1
+          fi
+          echo "$MANIFEST_XML" | grep -q 'com.android.vending.BILLING'
+          echo "$MANIFEST_XML" | grep -q 'com.google.androidbrowserhelper.playbilling.provider.PaymentActivity'
+
+          echo "aab_path=$AAB_FILE" >> "$GITHUB_OUTPUT"
+          echo "actual_pkg=$ACTUAL_PKG" >> "$GITHUB_OUTPUT"
+          echo "actual_vc=$ACTUAL_VC" >> "$GITHUB_OUTPUT"
+          echo "actual_vn=$ACTUAL_VN" >> "$GITHUB_OUTPUT"
+
+      - name: Upload AAB as Draft to Google Play Internal Testing track
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set +x
+          set -euo pipefail
+          node scripts/upload-play-internal.mjs \
+            --aab-path "${{ steps.verify.outputs.aab_path }}" \
+            --expected-sha256 "${{ inputs.expected_aab_sha256 }}" \
+            --actual-package "${{ steps.verify.outputs.actual_pkg }}" \
+            --actual-version-code "${{ steps.verify.outputs.actual_vc }}" \
+            --actual-version-name "${{ steps.verify.outputs.actual_vn }}" \
+            --expected-version-code "${{ inputs.expected_version_code }}" \
+            --expected-version-name "${{ inputs.expected_version_name }}"
+
+      - name: Cleanup temporary files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/play-aab-in" "$RUNNER_TEMP/bundletool.jar"
