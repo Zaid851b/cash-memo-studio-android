@@ -22,12 +22,12 @@ jobs:
       EXPECTED_START_URL: /cash-memo-studio/index.html
       EXPECTED_FULL_SCOPE: https://zaid851b.github.io/cash-memo-studio/
       EXPECTED_CERT_SHA256: 84:EF:9F:88:CD:29:AE:56:6B:53:86:2C:DA:CA:BC:F7:E6:94:F5:61:2A:70:A9:69:BA:8B:D1:51:AC:A8:B9:6F
-      EXPECTED_VERSION_CODE: '380261'
-      EXPECTED_VERSION_NAME: '38.2.61'
+      EXPECTED_VERSION_CODE: '380262'
+      EXPECTED_VERSION_NAME: '38.2.62'
       EXPECTED_MIN_SDK: '24'
       EXPECTED_COMPILE_SDK: '36'
       EXPECTED_TARGET_SDK: '36'
-      OUTPUT_AAB_NAME: cash-memo-studio-38.2.61.aab
+      OUTPUT_AAB_NAME: cash-memo-studio-38.2.62.aab
       BUNDLETOOL_VERSION: '1.17.2'
     steps:
       - name: Enforce main branch execution only
@@ -225,7 +225,15 @@ jobs:
               exit 1
             fi
           done
-          echo "OK: Package ID, versionCode, versionName, minSdk & targetSdk all verified in AAB"
+          if ! echo "$MANIFEST_XML" | grep -q 'com.android.vending.BILLING'; then
+            echo "::error::Missing com.android.vending.BILLING permission in generated production AAB manifest!"
+            exit 1
+          fi
+          if ! echo "$MANIFEST_XML" | grep -q 'com.google.androidbrowserhelper.playbilling.provider.PaymentActivity'; then
+            echo "::error::Missing Play Billing PaymentActivity in generated production AAB manifest!"
+            exit 1
+          fi
+          echo "OK: Package ID, versionCode, versionName, minSdk, targetSdk & Play Billing manifest entries all verified in AAB"
 
           echo "=== 4. File Size & AAB SHA-256 Checksum ==="
           (cd "$OUT_DIR" && sha256sum "$OUTPUT_AAB_NAME" > SHA256SUMS.txt)
