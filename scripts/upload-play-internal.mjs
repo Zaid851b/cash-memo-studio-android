@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency Google Play Developer API v3 Internal Testing Draft Uploader.
+ * Authenticates exclusively via Google Workload Identity Federation (GitHub Actions OIDC).
  * Strictly targets io.github.zaid851b.cashmemostudio on track "internal" with status "draft".
- * Never touches production tracks or rolls out releases.
+ * Never uses service-account JSON private keys and never touches production tracks.
  */
 
 import crypto from 'node:crypto';
@@ -12,38 +13,21 @@ import { pathToFileURL } from 'node:url';
 export const ALLOWED_PACKAGE_NAME = 'io.github.zaid851b.cashmemostudio';
 export const ALLOWED_TRACK = 'internal';
 export const ALLOWED_RELEASE_STATUS = 'draft';
+export const ALLOWED_SERVICE_ACCOUNT = 'cash-memo-play-uploader@cashmemostudio.iam.gserviceaccount.com';
+export const WIF_POOL_ID = 'cash-memo-github';
+export const WIF_PROVIDER_ID = 'github-actions';
 const PLAY_SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
-const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 
-function b64Url(input) {
-  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+export function buildWifProviderResource(projectNumber) {
+  const pn = String(projectNumber || '').trim();
+  if (!/^[0-9]{6,20}$/.test(pn)) {
+    throw new Error('Invalid or missing GCP_PROJECT_NUMBER (expected numeric project number).');
+  }
+  return `projects/${pn}/locations/global/workloadIdentityPools/${WIF_POOL_ID}/providers/${WIF_PROVIDER_ID}`;
 }
 
-export function parseServiceAccount(rawJson) {
-  let sa;
-  try {
-    sa = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
-  } catch {
-    throw new Error('PLAY_SERVICE_ACCOUNT_JSON is not valid JSON.');
-  }
-  if (
-    !sa ||
-    typeof sa !== 'object' ||
-    typeof sa.client_email !== 'string' ||
-    !sa.client_email.includes('@') ||
-    typeof sa.private_key !== 'string' ||
-    !sa.private_key.includes('BEGIN PRIVATE KEY')
-  ) {
-    throw new Error('PLAY_SERVICE_ACCOUNT_JSON is missing required client_email or private_key.');
-  }
-  return {
-    client_email: sa.client_email.trim(),
-    private_key: sa.private_key,
-    token_uri: (typeof sa.token_uri === 'string' && sa.token_uri.startsWith('https://'))
-      ? sa.token_uri
-      : DEFAULT_TOKEN_URI
-  };
+export function buildWifAudience(projectNumber) {
+  return `https://iam.googleapis.com/${buildWifProviderResource(projectNumber)}`;
 }
 
 export function computeFileSha256(filePath) {
@@ -84,37 +68,62 @@ export function verifyAabMetadata({
   return { sha256, bytes, data };
 }
 
-function createSignedJwt(sa) {
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const claim = b64Url(JSON.stringify({
-    iss: sa.client_email,
-    scope: PLAY_SCOPE,
-    aud: sa.token_uri,
-    iat: now,
-    exp: now + 3600
-  }));
-  const signingInput = `${header}.${claim}`;
-  const sig = crypto.sign('RSA-SHA256', Buffer.from(signingInput, 'utf8'), sa.private_key);
-  return `${signingInput}.${b64Url(sig)}`;
-}
-
-async function getAccessToken(sa, fetchImpl) {
-  const assertion = createSignedJwt(sa);
-  const res = await fetchImpl(sa.token_uri, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${encodeURIComponent(assertion)}`
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.access_token) {
-    throw new Error(`Google OAuth token exchange failed (HTTP ${res.status}): ${body.error_description || body.error || 'unknown'}`);
+export async function exchangeOidcForPlayToken({
+  oidcToken,
+  projectNumber,
+  serviceAccountEmail = ALLOWED_SERVICE_ACCOUNT,
+  fetchImpl = fetch
+}) {
+  const jwt = String(oidcToken || '').trim();
+  if (!jwt || jwt.split('.').length !== 3) {
+    throw new Error('Missing or invalid GitHub Actions OIDC token.');
   }
-  return body.access_token;
+  if (serviceAccountEmail !== ALLOWED_SERVICE_ACCOUNT) {
+    throw new Error(`Unauthorized service account: ${serviceAccountEmail}`);
+  }
+  const audience = buildWifAudience(projectNumber);
+
+  // 1. Exchange GitHub OIDC JWT for federated Google STS token
+  const stsRes = await fetchImpl('https://sts.googleapis.com/v1/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      grantType: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      audience,
+      scope: 'https://www.googleapis.com/auth/cloud-platform',
+      requestedTokenType: 'urn:ietf:params:oauth:token-type:access_token',
+      subjectToken: jwt,
+      subjectTokenType: 'urn:ietf:params:oauth:token-type:jwt'
+    })
+  });
+  const stsData = await stsRes.json().catch(() => ({}));
+  if (!stsRes.ok || !stsData.access_token) {
+    throw new Error(`Google STS token exchange failed (HTTP ${stsRes.status}): ${stsData.error_description || stsData.error || 'unknown'}`);
+  }
+
+  // 2. Impersonate service account via IAM Credentials API for androidpublisher scope
+  const saEnc = encodeURIComponent(ALLOWED_SERVICE_ACCOUNT);
+  const iamRes = await fetchImpl(
+    `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${saEnc}:generateAccessToken`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${stsData.access_token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ scope: [PLAY_SCOPE], lifetime: '600s' })
+    }
+  );
+  const iamData = await iamRes.json().catch(() => ({}));
+  if (!iamRes.ok || !iamData.accessToken) {
+    throw new Error(`IAM generateAccessToken failed (HTTP ${iamRes.status}): ${(iamData.error && iamData.error.message) || 'unknown'}`);
+  }
+  return iamData.accessToken;
 }
 
 export async function uploadToInternalDraft({
-  serviceAccountJson,
+  oidcToken,
+  projectNumber,
   aabPath,
   expectedSha256,
   actualPackage,
@@ -124,7 +133,6 @@ export async function uploadToInternalDraft({
   expectedVersionName,
   fetchImpl = fetch
 }) {
-  const sa = parseServiceAccount(serviceAccountJson);
   const { sha256, bytes, data } = verifyAabMetadata({
     aabPath,
     expectedSha256,
@@ -135,7 +143,13 @@ export async function uploadToInternalDraft({
     expectedVersionName
   });
 
-  const token = await getAccessToken(sa, fetchImpl);
+  const token = await exchangeOidcForPlayToken({
+    oidcToken,
+    projectNumber,
+    serviceAccountEmail: ALLOWED_SERVICE_ACCOUNT,
+    fetchImpl
+  });
+
   const pkgEnc = encodeURIComponent(ALLOWED_PACKAGE_NAME);
   const apiBase = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${pkgEnc}`;
   const uploadBase = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${pkgEnc}`;
@@ -202,6 +216,8 @@ export async function uploadToInternalDraft({
 
     return {
       ok: true,
+      authMode: 'workload_identity_federation',
+      serviceAccount: ALLOWED_SERVICE_ACCOUNT,
       packageName: ALLOWED_PACKAGE_NAME,
       track: ALLOWED_TRACK,
       releaseStatus: ALLOWED_RELEASE_STATUS,
@@ -213,7 +229,6 @@ export async function uploadToInternalDraft({
       committedEditId: commitData.id || editId
     };
   } catch (err) {
-    // Best-effort cleanup of uncommitted edit
     try {
       await fetchImpl(`${apiBase}/edits/${editEnc}`, { method: 'DELETE', headers: authHeaders });
     } catch {}
@@ -233,13 +248,15 @@ function parseCliArgs(argv) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = parseCliArgs(process.argv.slice(2));
-  const saJson = process.env.PLAY_SERVICE_ACCOUNT_JSON || '';
-  if (!saJson) {
-    console.error('ERROR: PLAY_SERVICE_ACCOUNT_JSON environment variable is missing.');
+  const oidcToken = process.env.ACTIONS_OIDC_JWT || '';
+  const projectNumber = process.env.GCP_PROJECT_NUMBER || '';
+  if (!oidcToken || !projectNumber) {
+    console.error('ERROR: ACTIONS_OIDC_JWT or GCP_PROJECT_NUMBER is missing.');
     process.exit(1);
   }
   uploadToInternalDraft({
-    serviceAccountJson: saJson,
+    oidcToken,
+    projectNumber,
     aabPath: args['aab-path'],
     expectedSha256: args['expected-sha256'],
     actualPackage: args['actual-package'],
