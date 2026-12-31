@@ -15,7 +15,7 @@
   "navigationDividerColor": "#e2e8f0",
   "navigationDividerColorDark": "#1f2937",
   "backgroundColor": "#f8fafc",
-  "enableNotifications": false,
+  "enableNotifications": true,
   "startUrl": "/cash-memo-studio/index.html",
   "iconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-512.png",
   "maskableIconUrl": "https://zaid851b.github.io/cash-memo-studio/icons/icon-512.png",
