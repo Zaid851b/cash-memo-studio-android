@@ -237,6 +237,13 @@ jobs:
           name: internal-staging-unsigned-aab
           path: ${{ runner.temp }}/unsigned-aab-in
 
+      - name: Download pinned bundletool in Job 2
+        run: |
+          set -euo pipefail
+          BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
+          curl -fsSL -o "$BUNDLETOOL_JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          test -s "$BUNDLETOOL_JAR"
+
       - name: Verify unsigned AAB SHA-256 & bundletool manifest BEFORE accessing signing secrets
         env:
           EXPECTED_UNSIGNED_SHA256: ${{ needs.build-unsigned-internal-staging-aab.outputs.unsigned_sha256 }}
@@ -253,7 +260,7 @@ jobs:
           echo "OK: Unsigned AAB SHA-256 verified ($ACTUAL_UNSIGNED_SHA256)."
 
           BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
-          curl -fsSL -o "$BUNDLETOOL_JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          test -s "$BUNDLETOOL_JAR"
           MANIFEST_XML="$(java -jar "$BUNDLETOOL_JAR" dump manifest --bundle="$UNSIGNED_AAB")"
 
           ACTUAL_PKG="$(echo "$MANIFEST_XML" | sed -n 's/.*package="\([^"]*\)".*/\1/p' | head -n 1)"
@@ -335,7 +342,11 @@ jobs:
             exit 1
           fi
 
-          MANIFEST_XML="$(java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$OUT_AAB")"
+          BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
+          if [ ! -s "$BUNDLETOOL_JAR" ]; then
+            curl -fsSL -o "$BUNDLETOOL_JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          fi
+          MANIFEST_XML="$(java -jar "$BUNDLETOOL_JAR" dump manifest --bundle="$OUT_AAB")"
           ACTUAL_PKG="$(echo "$MANIFEST_XML" | sed -n 's/.*package="\([^"]*\)".*/\1/p' | head -n 1)"
           ACTUAL_VC="$(echo "$MANIFEST_XML" | sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' | head -n 1)"
           ACTUAL_VN="$(echo "$MANIFEST_XML" | sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' | head -n 1)"
