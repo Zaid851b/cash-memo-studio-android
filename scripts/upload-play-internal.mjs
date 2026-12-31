@@ -30,6 +30,10 @@ export function buildWifAudience(projectNumber) {
   return `https://iam.googleapis.com/${buildWifProviderResource(projectNumber)}`;
 }
 
+export function buildStsAudience(projectNumber) {
+  return `//iam.googleapis.com/${buildWifProviderResource(projectNumber)}`;
+}
+
 export function computeFileSha256(filePath) {
   const data = fs.readFileSync(filePath);
   const sha256 = crypto.createHash('sha256').update(data).digest('hex');
@@ -81,7 +85,7 @@ export async function exchangeOidcForPlayToken({
   if (serviceAccountEmail !== ALLOWED_SERVICE_ACCOUNT) {
     throw new Error(`Unauthorized service account: ${serviceAccountEmail}`);
   }
-  const audience = buildWifAudience(projectNumber);
+  const audience = buildStsAudience(projectNumber);
 
   // 1. Exchange GitHub OIDC JWT for federated Google STS token
   const stsRes = await fetchImpl('https://sts.googleapis.com/v1/token', {
