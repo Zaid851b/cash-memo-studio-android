@@ -10,6 +10,7 @@ import {
   ALLOWED_RELEASE_STATUS,
   ALLOWED_SERVICE_ACCOUNT,
   buildWifAudience,
+  buildStsAudience,
   exchangeOidcForPlayToken,
   uploadToInternalDraft
 } from './upload-play-internal.mjs';
@@ -23,12 +24,17 @@ function makeTempAab() {
   return { dir, file, sha256 };
 }
 
-test('1. buildWifAudience & exchangeOidcForPlayToken enforce pool, provider, service account, and fail closed', async () => {
+test('1. buildWifAudience, buildStsAudience & exchangeOidcForPlayToken enforce pool, provider, service account, and fail closed', async () => {
   assert.equal(
     buildWifAudience('123456789012'),
     'https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/cash-memo-github/providers/github-actions'
   );
+  assert.equal(
+    buildStsAudience('547837493123'),
+    '//iam.googleapis.com/projects/547837493123/locations/global/workloadIdentityPools/cash-memo-github/providers/github-actions'
+  );
   assert.throws(() => buildWifAudience('bad-project'), /Invalid or missing GCP_PROJECT_NUMBER/);
+  assert.throws(() => buildStsAudience('bad-project'), /Invalid or missing GCP_PROJECT_NUMBER/);
 
   await assert.rejects(() => exchangeOidcForPlayToken({
     oidcToken: 'not-a-jwt',
@@ -90,7 +96,10 @@ test('3. uploadToInternalDraft exchanges OIDC via WIF, targets strictly internal
     calls.push({ url, method: opts.method });
     if (url === 'https://sts.googleapis.com/v1/token') {
       const b = JSON.parse(opts.body);
-      assert.ok(b.audience.endsWith('/workloadIdentityPools/cash-memo-github/providers/github-actions'));
+      assert.equal(
+        b.audience,
+        '//iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/cash-memo-github/providers/github-actions'
+      );
       assert.equal(b.subjectToken, 'hdr.pay.sig');
       return new Response(JSON.stringify({ access_token: 'sts-tok-1' }), { status: 200 });
     }
