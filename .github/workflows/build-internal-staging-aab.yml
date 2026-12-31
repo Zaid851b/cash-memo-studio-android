@@ -325,10 +325,18 @@ jobs:
             "$ANDROID_PRODUCTION_KEY_ALIAS"
           test -s "$OUT_AAB"
 
+      - name: Securely remove temporary production keystore before post-sign verification
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/production.jks"
+          test ! -e "$RUNNER_TEMP/production.jks"
+          echo "Verified temporary production keystore is removed."
+
       - name: Verify signed AAB signature, certificate SHA-256 & manifest
         run: |
           set +x
           set -euo pipefail
+          test ! -e "$RUNNER_TEMP/production.jks"
           OUT_DIR="$RUNNER_TEMP/internal-staging-aab-out"
           OUT_AAB="$OUT_DIR/$OUTPUT_AAB_NAME"
 
@@ -342,6 +350,7 @@ jobs:
             exit 1
           fi
 
+          # Keystore is confirmed deleted above; re-verify signed AAB manifest via bundletool.
           BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
           if [ ! -s "$BUNDLETOOL_JAR" ]; then
             curl -fsSL -o "$BUNDLETOOL_JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
