@@ -8,19 +8,11 @@ import {
   ALLOWED_PACKAGE_NAME,
   ALLOWED_TRACK,
   ALLOWED_RELEASE_STATUS,
-  parseServiceAccount,
+  ALLOWED_SERVICE_ACCOUNT,
+  buildWifAudience,
+  exchangeOidcForPlayToken,
   uploadToInternalDraft
 } from './upload-play-internal.mjs';
-
-function makeTestServiceAccount() {
-  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
-  return JSON.stringify({
-    client_email: 'cms-play-test@example.iam.gserviceaccount.com',
-    private_key: pem,
-    token_uri: 'https://oauth2.googleapis.com/token'
-  });
-}
 
 function makeTempAab() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cms-aab-test-'));
@@ -31,21 +23,36 @@ function makeTempAab() {
   return { dir, file, sha256 };
 }
 
-test('1. parseServiceAccount fails closed on missing or malformed credentials', () => {
-  assert.throws(() => parseServiceAccount(''), /not valid JSON/);
-  assert.throws(() => parseServiceAccount('{}'), /missing required client_email/);
-  assert.throws(() => parseServiceAccount(JSON.stringify({ client_email: 'a@b.com', private_key: 'bad' })), /missing required/);
+test('1. buildWifAudience & exchangeOidcForPlayToken enforce pool, provider, service account, and fail closed', async () => {
+  assert.equal(
+    buildWifAudience('123456789012'),
+    'https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/cash-memo-github/providers/github-actions'
+  );
+  assert.throws(() => buildWifAudience('bad-project'), /Invalid or missing GCP_PROJECT_NUMBER/);
+
+  await assert.rejects(() => exchangeOidcForPlayToken({
+    oidcToken: 'not-a-jwt',
+    projectNumber: '123456789012',
+    fetchImpl: async () => { throw new Error('should not call'); }
+  }), /Missing or invalid GitHub Actions OIDC token/);
+
+  await assert.rejects(() => exchangeOidcForPlayToken({
+    oidcToken: 'hdr.pay.sig',
+    projectNumber: '123456789012',
+    serviceAccountEmail: 'other@example.iam.gserviceaccount.com',
+    fetchImpl: async () => { throw new Error('should not call'); }
+  }), /Unauthorized service account/);
 });
 
-test('2. uploadToInternalDraft rejects package, version, or SHA-256 mismatch before any network call', async () => {
+test('2. uploadToInternalDraft rejects package, version, or SHA-256 mismatch before any OIDC/Play call', async () => {
   const { dir, file, sha256 } = makeTempAab();
-  const sa = makeTestServiceAccount();
   let called = false;
   const mockFetch = async () => { called = true; throw new Error('Should not be called'); };
 
   try {
     await assert.rejects(() => uploadToInternalDraft({
-      serviceAccountJson: sa,
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
       aabPath: file,
       expectedSha256: sha256,
       actualPackage: 'io.github.zaid851b.cashmemostudio.staging',
@@ -57,7 +64,8 @@ test('2. uploadToInternalDraft rejects package, version, or SHA-256 mismatch bef
     }), /Package mismatch/);
 
     await assert.rejects(() => uploadToInternalDraft({
-      serviceAccountJson: sa,
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
       aabPath: file,
       expectedSha256: '0'.repeat(64),
       actualPackage: ALLOWED_PACKAGE_NAME,
@@ -74,18 +82,25 @@ test('2. uploadToInternalDraft rejects package, version, or SHA-256 mismatch bef
   }
 });
 
-test('3. uploadToInternalDraft targets strictly internal track + draft status and commits edit', async () => {
+test('3. uploadToInternalDraft exchanges OIDC via WIF, targets strictly internal+draft, and commits edit', async () => {
   const { dir, file, sha256 } = makeTempAab();
-  const sa = makeTestServiceAccount();
   const calls = [];
 
   const mockFetch = async (url, opts = {}) => {
-    calls.push({ url, method: opts.method, body: opts.body });
-    if (url === 'https://oauth2.googleapis.com/token') {
-      return new Response(JSON.stringify({ access_token: 'mock-token-123' }), { status: 200 });
+    calls.push({ url, method: opts.method });
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      const b = JSON.parse(opts.body);
+      assert.ok(b.audience.endsWith('/workloadIdentityPools/cash-memo-github/providers/github-actions'));
+      assert.equal(b.subjectToken, 'hdr.pay.sig');
+      return new Response(JSON.stringify({ access_token: 'sts-tok-1' }), { status: 200 });
+    }
+    if (url.includes(`serviceAccounts/${encodeURIComponent(ALLOWED_SERVICE_ACCOUNT)}:generateAccessToken`)) {
+      const b = JSON.parse(opts.body);
+      assert.deepEqual(b.scope, ['https://www.googleapis.com/auth/androidpublisher']);
+      return new Response(JSON.stringify({ accessToken: 'play-tok-1' }), { status: 200 });
     }
     if (url.endsWith('/edits')) {
-      return new Response(JSON.stringify({ id: 'edit-999' }), { status: 200 });
+      return new Response(JSON.stringify({ id: 'edit-wif-1' }), { status: 200 });
     }
     if (url.includes('/bundles?uploadType=media')) {
       return new Response(JSON.stringify({ versionCode: 380262 }), { status: 200 });
@@ -97,15 +112,16 @@ test('3. uploadToInternalDraft targets strictly internal track + draft status an
       assert.deepEqual(parsed.releases[0].versionCodes, ['380262']);
       return new Response(JSON.stringify({ track: 'internal' }), { status: 200 });
     }
-    if (url.endsWith('/edits/edit-999:commit')) {
-      return new Response(JSON.stringify({ id: 'edit-999' }), { status: 200 });
+    if (url.endsWith('/edits/edit-wif-1:commit')) {
+      return new Response(JSON.stringify({ id: 'edit-wif-1' }), { status: 200 });
     }
     return new Response('{}', { status: 404 });
   };
 
   try {
     const res = await uploadToInternalDraft({
-      serviceAccountJson: sa,
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
       aabPath: file,
       expectedSha256: sha256,
       actualPackage: ALLOWED_PACKAGE_NAME,
@@ -116,31 +132,34 @@ test('3. uploadToInternalDraft targets strictly internal track + draft status an
       fetchImpl: mockFetch
     });
     assert.equal(res.ok, true);
+    assert.equal(res.authMode, 'workload_identity_federation');
+    assert.equal(res.serviceAccount, ALLOWED_SERVICE_ACCOUNT);
     assert.equal(res.track, 'internal');
     assert.equal(res.releaseStatus, 'draft');
-    assert.equal(res.versionCode, '380262');
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 6);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('4. uploadToInternalDraft cleans up uncommitted edit if upload fails', async () => {
+test('4. uploadToInternalDraft cleans up uncommitted edit if bundle upload fails', async () => {
   const { dir, file, sha256 } = makeTempAab();
-  const sa = makeTestServiceAccount();
   let deletedEdit = false;
 
   const mockFetch = async (url, opts = {}) => {
-    if (url === 'https://oauth2.googleapis.com/token') {
-      return new Response(JSON.stringify({ access_token: 'mock-token' }), { status: 200 });
+    if (url === 'https://sts.googleapis.com/v1/token') {
+      return new Response(JSON.stringify({ access_token: 'sts-tok' }), { status: 200 });
+    }
+    if (url.includes(':generateAccessToken')) {
+      return new Response(JSON.stringify({ accessToken: 'play-tok' }), { status: 200 });
     }
     if (url.endsWith('/edits') && opts.method === 'POST') {
-      return new Response(JSON.stringify({ id: 'edit-fail-1' }), { status: 200 });
+      return new Response(JSON.stringify({ id: 'edit-fail-wif' }), { status: 200 });
     }
     if (url.includes('/bundles?uploadType=media')) {
       return new Response(JSON.stringify({ error: { message: 'Only releases with status draft may be created on draft app' } }), { status: 400 });
     }
-    if (url.endsWith('/edits/edit-fail-1') && opts.method === 'DELETE') {
+    if (url.endsWith('/edits/edit-fail-wif') && opts.method === 'DELETE') {
       deletedEdit = true;
       return new Response(null, { status: 204 });
     }
@@ -149,7 +168,8 @@ test('4. uploadToInternalDraft cleans up uncommitted edit if upload fails', asyn
 
   try {
     await assert.rejects(() => uploadToInternalDraft({
-      serviceAccountJson: sa,
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
       aabPath: file,
       expectedSha256: sha256,
       actualPackage: ALLOWED_PACKAGE_NAME,

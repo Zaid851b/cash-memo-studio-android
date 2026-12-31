@@ -1,4 +1,4 @@
-name: Upload Signed Production AAB to Play Internal Testing (Draft)
+name: Upload Signed Production AAB to Play Internal Testing (Draft, WIF OIDC)
 
 on:
   workflow_dispatch:
@@ -27,6 +27,7 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 
 concurrency:
   group: upload-play-internal
@@ -34,6 +35,7 @@ concurrency:
 
 jobs:
   upload-internal-draft:
+    if: github.repository == 'Zaid851b/cash-memo-studio-android' && github.ref == 'refs/heads/main'
     name: upload-internal-draft
     runs-on: ubuntu-latest
     environment: play-internal-upload
@@ -42,10 +44,17 @@ jobs:
       EXPECTED_PACKAGE_ID: io.github.zaid851b.cashmemostudio
       BUNDLETOOL_VERSION: '1.17.2'
     steps:
+      - name: Enforce repository and main branch guard
+        run: |
+          if [ "$GITHUB_REPOSITORY" != "Zaid851b/cash-memo-studio-android" ] || [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::WIF Play upload is restricted strictly to Zaid851b/cash-memo-studio-android on refs/heads/main."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up Node.js 20 & Temurin JDK 17
+      - name: Set up Node.js 20
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
@@ -56,14 +65,14 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Validate workflow inputs & play-internal-upload secret (fail-closed, never printed)
+      - name: Validate workflow inputs & WIF configuration (no secrets, fail-closed)
         shell: bash
         env:
-          HAS_PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
           IN_RUN_ID: ${{ inputs.run_id }}
           IN_VN: ${{ inputs.expected_version_name }}
           IN_VC: ${{ inputs.expected_version_code }}
           IN_SHA: ${{ inputs.expected_aab_sha256 }}
+          GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER || secrets.GCP_PROJECT_NUMBER }}
         run: |
           set +x
           set -euo pipefail
@@ -71,11 +80,8 @@ jobs:
           [[ "$IN_VC" =~ ^[0-9]+$ ]] || { echo "::error::Invalid expected_version_code"; exit 1; }
           [[ "$IN_VN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9._-]+)?$ ]] || { echo "::error::Invalid expected_version_name"; exit 1; }
           [[ "$IN_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected_aab_sha256"; exit 1; }
-          if [ "$HAS_PLAY_SA" != "true" ]; then
-            echo "::error::Missing required secret PLAY_SERVICE_ACCOUNT_JSON in environment play-internal-upload."
-            exit 1
-          fi
-          echo "Inputs and PLAY_SERVICE_ACCOUNT_JSON secret validated."
+          [[ "$GCP_PROJECT_NUMBER" =~ ^[0-9]{6,20}$ ]] || { echo "::error::Missing or invalid GCP_PROJECT_NUMBER in play-internal-upload environment."; exit 1; }
+          echo "Inputs and WIF project configuration validated (pool=cash-memo-github, provider=github-actions)."
 
       - name: Run uploader unit tests
         run: node --test scripts/upload-play-internal.test.mjs
@@ -129,12 +135,17 @@ jobs:
           echo "actual_vc=$ACTUAL_VC" >> "$GITHUB_OUTPUT"
           echo "actual_vn=$ACTUAL_VN" >> "$GITHUB_OUTPUT"
 
-      - name: Upload AAB as Draft to Google Play Internal Testing track
+      - name: Mint GitHub OIDC token & upload AAB as Draft to Play Internal Testing
         env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER || secrets.GCP_PROJECT_NUMBER }}
         run: |
           set +x
           set -euo pipefail
+          AUDIENCE="https://iam.googleapis.com/projects/${GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/cash-memo-github/providers/github-actions"
+          OIDC_RES="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}")"
+          ACTIONS_OIDC_JWT="$(echo "$OIDC_RES" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); if(!d.value) process.exit(1); process.stdout.write(d.value);')"
+          export ACTIONS_OIDC_JWT
+
           node scripts/upload-play-internal.mjs \
             --aab-path "${{ steps.verify.outputs.aab_path }}" \
             --expected-sha256 "${{ inputs.expected_aab_sha256 }}" \
