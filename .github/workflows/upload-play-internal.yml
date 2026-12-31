@@ -56,18 +56,26 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Validate required play-internal-upload secret (fail-closed, never printed)
+      - name: Validate workflow inputs & play-internal-upload secret (fail-closed, never printed)
         shell: bash
         env:
           HAS_PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          IN_RUN_ID: ${{ inputs.run_id }}
+          IN_VN: ${{ inputs.expected_version_name }}
+          IN_VC: ${{ inputs.expected_version_code }}
+          IN_SHA: ${{ inputs.expected_aab_sha256 }}
         run: |
           set +x
           set -euo pipefail
+          [[ "$IN_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::Invalid run_id"; exit 1; }
+          [[ "$IN_VC" =~ ^[0-9]+$ ]] || { echo "::error::Invalid expected_version_code"; exit 1; }
+          [[ "$IN_VN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9._-]+)?$ ]] || { echo "::error::Invalid expected_version_name"; exit 1; }
+          [[ "$IN_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected_aab_sha256"; exit 1; }
           if [ "$HAS_PLAY_SA" != "true" ]; then
             echo "::error::Missing required secret PLAY_SERVICE_ACCOUNT_JSON in environment play-internal-upload."
             exit 1
           fi
-          echo "PLAY_SERVICE_ACCOUNT_JSON secret is present."
+          echo "Inputs and PLAY_SERVICE_ACCOUNT_JSON secret validated."
 
       - name: Run uploader unit tests
         run: node --test scripts/upload-play-internal.test.mjs
