@@ -32,13 +32,21 @@ on:
           - cash-memo-studio-production-signed-aab
           - cash-memo-studio-internal-staging-signed-aab
       release_status:
-        description: 'Internal track release status (draft or completed)'
+        description: 'Testing track release status (draft or completed)'
         required: true
         default: 'draft'
         type: choice
         options:
           - draft
           - completed
+      track:
+        description: 'Target Play testing track (internal or alpha for Closed Testing; never production)'
+        required: true
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - alpha
 
 permissions:
   contents: read
@@ -91,6 +99,7 @@ jobs:
           IN_SHA: ${{ inputs.expected_aab_sha256 }}
           IN_ARTIFACT: ${{ inputs.artifact_name }}
           IN_RELEASE_STATUS: ${{ inputs.release_status }}
+          IN_TRACK: ${{ inputs.track }}
           GCP_PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER || secrets.GCP_PROJECT_NUMBER }}
         run: |
           set +x
@@ -106,6 +115,10 @@ jobs:
           case "$IN_RELEASE_STATUS" in
             draft|completed) ;;
             *) echo "::error::Unauthorized release_status: $IN_RELEASE_STATUS"; exit 1 ;;
+          esac
+          case "$IN_TRACK" in
+            internal|alpha) ;;
+            *) echo "::error::Unauthorized track: $IN_TRACK (only internal or alpha permitted)"; exit 1 ;;
           esac
           [[ "$GCP_PROJECT_NUMBER" =~ ^[0-9]{6,20}$ ]] || { echo "::error::Missing or invalid GCP_PROJECT_NUMBER in play-internal-upload environment."; exit 1; }
           echo "Inputs and WIF project configuration validated (pool=cash-memo-github, provider=github-actions)."
@@ -199,7 +212,7 @@ jobs:
             --actual-version-name "${{ steps.verify.outputs.actual_vn }}" \
             --expected-version-code "${{ inputs.expected_version_code }}" \
             --expected-version-name "${{ inputs.expected_version_name }}" \
-            --track internal \
+            --track "${{ inputs.track }}" \
             --release-status "${{ inputs.release_status }}"
 
       - name: Cleanup temporary files
