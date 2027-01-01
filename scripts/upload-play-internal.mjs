@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 export const ALLOWED_PACKAGE_NAME = 'io.github.zaid851b.cashmemostudio';
 export const ALLOWED_TRACK = 'internal';
+export const ALLOWED_TRACKS = ['internal', 'alpha'];
 export const ALLOWED_RELEASE_STATUS = 'draft';
 export const ALLOWED_RELEASE_STATUSES = ['draft', 'completed'];
 export const ALLOWED_SERVICE_ACCOUNT = 'cash-memo-play-uploader@cashmemostudio.iam.gserviceaccount.com';
@@ -127,8 +128,8 @@ export async function exchangeOidcForPlayToken({
 }
 
 export function validateTrackAndStatus(track = ALLOWED_TRACK, releaseStatus = ALLOWED_RELEASE_STATUS) {
-  if (track !== ALLOWED_TRACK) {
-    throw new Error(`Unauthorized track: '${track}'. Only '${ALLOWED_TRACK}' is permitted.`);
+  if (!ALLOWED_TRACKS.includes(track)) {
+    throw new Error(`Unauthorized track: '${track}'. Only 'internal' or 'alpha' is permitted.`);
   }
   if (!ALLOWED_RELEASE_STATUSES.includes(releaseStatus)) {
     throw new Error(`Invalid releaseStatus: '${releaseStatus}'. Permitted values are 'draft' or 'completed'.`);
@@ -202,9 +203,9 @@ export async function uploadToInternalDraft({
       throw new Error(`Uploaded bundle versionCode mismatch: expected ${expectedVersionCode}, got ${uploadData.versionCode}`);
     }
 
-    // 3. Assign exclusively to internal track with permitted status ('draft' or 'completed')
+    // 3. Assign exclusively to permitted testing track ('internal' or 'alpha') with status ('draft' or 'completed')
     const trackBody = {
-      track: ALLOWED_TRACK,
+      track,
       releases: [
         {
           versionCodes: [String(uploadData.versionCode)],
@@ -212,7 +213,7 @@ export async function uploadToInternalDraft({
         }
       ]
     };
-    const trackRes = await fetchImpl(`${apiBase}/edits/${editEnc}/tracks/${ALLOWED_TRACK}`, {
+    const trackRes = await fetchImpl(`${apiBase}/edits/${editEnc}/tracks/${encodeURIComponent(track)}`, {
       method: 'PUT',
       headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify(trackBody)
@@ -237,7 +238,7 @@ export async function uploadToInternalDraft({
       authMode: 'workload_identity_federation',
       serviceAccount: ALLOWED_SERVICE_ACCOUNT,
       packageName: ALLOWED_PACKAGE_NAME,
-      track: ALLOWED_TRACK,
+      track,
       releaseStatus,
       versionCode: String(uploadData.versionCode),
       versionName: String(expectedVersionName),

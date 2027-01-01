@@ -9,6 +9,7 @@ import {
   ALLOWED_TRACK,
   ALLOWED_RELEASE_STATUS,
   ALLOWED_RELEASE_STATUSES,
+  ALLOWED_TRACKS,
   ALLOWED_SERVICE_ACCOUNT,
   validateTrackAndStatus,
   buildWifAudience,
@@ -286,6 +287,74 @@ test('5. uploadToInternalDraft supports internal-staging AAB & completed status 
     assert.equal(res.track, 'internal');
     assert.equal(res.releaseStatus, 'completed');
     assert.equal(res.versionCode, '380263');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('6. uploadToInternalDraft supports alpha (Closed Testing) track while rejecting production and beta', async () => {
+  const { dir, file, sha256 } = makeTempAab();
+  try {
+    assert.deepEqual(ALLOWED_TRACKS, ['internal', 'alpha']);
+    await assert.rejects(() => uploadToInternalDraft({
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
+      aabPath: file,
+      expectedSha256: sha256,
+      actualPackage: ALLOWED_PACKAGE_NAME,
+      actualVersionCode: '380264',
+      actualVersionName: '38.2.64',
+      expectedVersionCode: '380264',
+      expectedVersionName: '38.2.64',
+      track: 'beta',
+      releaseStatus: 'draft',
+      fetchImpl: async () => { throw new Error('Should not be called'); }
+    }), /Unauthorized track/);
+
+    const alphaFetch = async (url, opts = {}) => {
+      if (url === 'https://sts.googleapis.com/v1/token') {
+        return new Response(JSON.stringify({ access_token: 'sts-tok-3' }), { status: 200 });
+      }
+      if (url.includes(':generateAccessToken')) {
+        return new Response(JSON.stringify({ accessToken: 'play-tok-3' }), { status: 200 });
+      }
+      if (url.endsWith('/edits') && opts.method === 'POST') {
+        return new Response(JSON.stringify({ id: 'edit-alpha-1' }), { status: 200 });
+      }
+      if (url.includes('/bundles?uploadType=media')) {
+        return new Response(JSON.stringify({ versionCode: 380264 }), { status: 200 });
+      }
+      if (url.endsWith('/tracks/alpha')) {
+        const parsed = JSON.parse(opts.body);
+        assert.equal(parsed.track, 'alpha');
+        assert.equal(parsed.releases[0].status, 'draft');
+        assert.deepEqual(parsed.releases[0].versionCodes, ['380264']);
+        return new Response(JSON.stringify({ track: 'alpha' }), { status: 200 });
+      }
+      if (url.endsWith('/edits/edit-alpha-1:commit')) {
+        return new Response(JSON.stringify({ id: 'edit-alpha-1' }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const res = await uploadToInternalDraft({
+      oidcToken: 'hdr.pay.sig',
+      projectNumber: '123456789012',
+      aabPath: file,
+      expectedSha256: sha256,
+      actualPackage: ALLOWED_PACKAGE_NAME,
+      actualVersionCode: '380264',
+      actualVersionName: '38.2.64',
+      expectedVersionCode: '380264',
+      expectedVersionName: '38.2.64',
+      track: 'alpha',
+      releaseStatus: 'draft',
+      fetchImpl: alphaFetch
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.track, 'alpha');
+    assert.equal(res.releaseStatus, 'draft');
+    assert.equal(res.versionCode, '380264');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
