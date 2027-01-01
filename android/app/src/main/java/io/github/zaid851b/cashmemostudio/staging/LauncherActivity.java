@@ -19,14 +19,41 @@ import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.widget.Toast;
 
+import com.google.android.play.core.appupdate.AppUpdateManager;
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory;
+import com.google.android.play.core.appupdate.AppUpdateOptions;
+import com.google.android.play.core.install.InstallStateUpdatedListener;
+import com.google.android.play.core.install.model.AppUpdateType;
+import com.google.android.play.core.install.model.InstallStatus;
+import com.google.android.play.core.install.model.UpdateAvailability;
 
 
 public class LauncherActivity
         extends com.google.androidbrowserhelper.trusted.LauncherActivity {
-    
 
-    
+    private static final int IN_APP_UPDATE_REQUEST_CODE = 38276;
+    private static final long UPDATE_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L;
+
+    private AppUpdateManager appUpdateManager;
+    private long lastUpdateCheckMs = 0L;
+    private boolean updatePromptedThisSession = false;
+
+    private final InstallStateUpdatedListener installStateListener = state -> {
+        try {
+            if (state.installStatus() == InstallStatus.DOWNLOADED && appUpdateManager != null) {
+                Toast.makeText(
+                        getApplicationContext(),
+                        "App update downloaded — restarting to apply.",
+                        Toast.LENGTH_SHORT
+                ).show();
+                appUpdateManager.completeUpdate();
+            }
+        } catch (Throwable ignored) {
+            // Ignore non-Play or lifecycle edge errors gracefully
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,6 +66,66 @@ public class LauncherActivity
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+        initPlayInAppUpdates();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        checkPlayInAppUpdate(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (appUpdateManager != null) {
+                appUpdateManager.unregisterListener(installStateListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        super.onDestroy();
+    }
+
+    private void initPlayInAppUpdates() {
+        try {
+            appUpdateManager = AppUpdateManagerFactory.create(getApplicationContext());
+            appUpdateManager.registerListener(installStateListener);
+            checkPlayInAppUpdate(true);
+        } catch (Throwable ignored) {
+            appUpdateManager = null;
+        }
+    }
+
+    private void checkPlayInAppUpdate(boolean force) {
+        if (appUpdateManager == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastUpdateCheckMs) < UPDATE_CHECK_COOLDOWN_MS) return;
+        lastUpdateCheckMs = now;
+        try {
+            appUpdateManager.getAppUpdateInfo().addOnSuccessListener(info -> {
+                try {
+                    if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                        appUpdateManager.completeUpdate();
+                        return;
+                    }
+                    if (!updatePromptedThisSession
+                            && info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+                            && info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
+                        updatePromptedThisSession = true;
+                        appUpdateManager.startUpdateFlowForResult(
+                                info,
+                                this,
+                                AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build(),
+                                IN_APP_UPDATE_REQUEST_CODE
+                        );
+                    }
+                } catch (Throwable ignored) {
+                }
+            }).addOnFailureListener(ignored -> {
+                // Graceful fallback when sideloaded or offline
+            });
+        } catch (Throwable ignored) {
         }
     }
 

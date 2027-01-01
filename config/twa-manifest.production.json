@@ -24,8 +24,8 @@
     "path": "/tmp/runner-production.jks",
     "alias": "production"
   },
-  "appVersionName": "38.2.64",
-  "appVersionCode": 380264,
+  "appVersionName": "38.2.76",
+  "appVersionCode": 380276,
   "shortcuts": [
     {
       "name": "New Cash Memo",
@@ -75,5 +75,5 @@
   "protocolHandlers": [],
   "fileHandlers": [],
   "launchHandlerClientMode": "focus-existing",
-  "appVersion": "38.2.64"
+  "appVersion": "38.2.76"
 }
