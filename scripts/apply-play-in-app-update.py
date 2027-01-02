@@ -23,6 +23,7 @@ IN_APP_UPDATE_METHODS = """
     private AppUpdateManager appUpdateManager;
     private long lastUpdateCheckMs = 0L;
     private boolean updatePromptedThisSession = false;
+    private boolean appUpdatesInitialized = false;
 
     private final InstallStateUpdatedListener installStateListener = state -> {
         try {
@@ -41,6 +42,14 @@ IN_APP_UPDATE_METHODS = """
     @Override
     protected void onResume() {
         super.onResume();
+        if (!appUpdatesInitialized) {
+            appUpdatesInitialized = true;
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    this::initPlayInAppUpdates,
+                    1500L
+            );
+            return;
+        }
         checkPlayInAppUpdate(false);
     }
 
@@ -114,6 +123,17 @@ def patch_project(project_dir: Path) -> None:
         )
         gradle_path.write_text(gradle_text, encoding="utf-8")
 
+    manifest_path = project_dir / "app" / "src" / "main" / "AndroidManifest.xml"
+    if manifest_path.exists():
+        manifest_text = manifest_path.read_text(encoding="utf-8")
+        if '<activity android:name="LauncherActivity"' in manifest_text and 'android:launchMode=' not in manifest_text:
+            manifest_text = manifest_text.replace(
+                '<activity android:name="LauncherActivity"',
+                '<activity android:name="LauncherActivity"\n            android:launchMode="singleTask"',
+                1,
+            )
+            manifest_path.write_text(manifest_text, encoding="utf-8")
+
     launchers = list((project_dir / "app" / "src" / "main" / "java").rglob("LauncherActivity.java"))
     if not launchers:
         raise RuntimeError(f"No LauncherActivity.java found under {project_dir}")
@@ -124,7 +144,7 @@ def patch_project(project_dir: Path) -> None:
         src = src.replace("import android.os.Bundle;", f"import android.os.Bundle;\n\n{IMPORTS_BLOCK}", 1)
         src = src.replace(
             "        }\n    }\n\n    @Override\n    protected Uri getLaunchingUrl()",
-            "        }\n        initPlayInAppUpdates();\n    }\n" + IN_APP_UPDATE_METHODS + "\n    @Override\n    protected Uri getLaunchingUrl()",
+            "        }\n    }\n" + IN_APP_UPDATE_METHODS + "\n    @Override\n    protected Uri getLaunchingUrl()",
             1,
         )
         launcher.write_text(src, encoding="utf-8")
