@@ -39,6 +39,7 @@ public class LauncherActivity
     private AppUpdateManager appUpdateManager;
     private long lastUpdateCheckMs = 0L;
     private boolean updatePromptedThisSession = false;
+    private boolean appUpdatesInitialized = false;
 
     private final InstallStateUpdatedListener installStateListener = state -> {
         try {
@@ -67,12 +68,19 @@ public class LauncherActivity
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
-        initPlayInAppUpdates();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (!appUpdatesInitialized) {
+            appUpdatesInitialized = true;
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    this::initPlayInAppUpdates,
+                    1500L
+            );
+            return;
+        }
         checkPlayInAppUpdate(false);
     }
 
